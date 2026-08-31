@@ -6,7 +6,7 @@
  * while the agent is working, with a brief completion flash when done.
  */
 
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -81,18 +81,17 @@ function stopSpinner(ctx: { ui: { setTitle: (title: string) => void } }) {
 
 export default function (pi: ExtensionAPI) {
 	let uiContext: { ui: { setTitle: (title: string) => void } } | undefined;
+	let sessionId: string | undefined;
 	const syncSpinner = () => {
 		if (!uiContext) return;
 		const shouldWork = agentWorking || activeWorkflows.size > 0;
 		if (shouldWork && !isWorking) startSpinner(uiContext);
 		else if (!shouldWork && isWorking) stopSpinner(uiContext);
 	};
-	const events = (pi as ExtensionAPI & {
-		events?: { on: (channel: string, handler: (data: unknown) => void) => () => void };
-	}).events;
-	const unsubscribe = events?.on(WORKFLOW_LIFECYCLE_EVENT, (data) => {
-		const event = data as { status?: unknown; runId?: unknown };
+	const unsubscribe = pi.events.on(WORKFLOW_LIFECYCLE_EVENT, (data) => {
+		const event = data as { status?: unknown; runId?: unknown; sessionId?: unknown };
 		if (typeof event.runId !== "string") return;
+		if (typeof event.sessionId === "string" && event.sessionId !== sessionId) return;
 		if (event.status === "started" || event.status === "resumed") activeWorkflows.add(event.runId);
 		else if (["paused", "completed", "failed", "stopped"].includes(String(event.status))) {
 			activeWorkflows.delete(event.runId);
@@ -103,6 +102,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		uiContext = ctx;
+		sessionId = ctx.sessionManager.getSessionId();
 		currentModel = ctx.model?.id;
 		sessionName = pi.getSessionName();
 		ctx.ui.setTitle(buildTitle());
@@ -137,10 +137,11 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
-		unsubscribe?.();
+		unsubscribe();
 		agentWorking = false;
 		activeWorkflows.clear();
 		uiContext = undefined;
+		sessionId = undefined;
 		if (!ctx.hasUI) return;
 		if (spinnerTimer) clearInterval(spinnerTimer);
 		if (completionTimer) clearTimeout(completionTimer);
