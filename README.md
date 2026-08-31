@@ -30,6 +30,8 @@ A [Pi](https://github.com/badlogic/pi) extension that brings Ghostty's native te
 - 🔵 **Indeterminate pulse** while the agent is thinking or running tools
 - 🟢 **Green completion flash** (100%) when the agent finishes
 
+**Background workflows:** When pi-dynamic-workflows is installed, the spinner stays active until all background workflows finish or pause. This integration is optional and adds no dependency.
+
 ## Requirements
 
 - [Ghostty](https://ghostty.org) 1.2+ (for native progress bar support)
@@ -63,7 +65,8 @@ The extension hooks into Pi's lifecycle events and writes [OSC escape sequences]
 | `model_select` | Update model name | — |
 | `agent_start` | Start spinner | Indeterminate pulse |
 | `tool_execution_start` | Show tool name | — |
-| `agent_end` | Stop spinner | Green 100% → clear |
+| `agent_end` | Stop spinner when no workflow is active | Green 100% → clear |
+| `pi-dynamic-workflows:lifecycle` | Track background workflows | Pulse until all active workflows settle |
 | `session_shutdown` | — | Clear |
 
 ## License

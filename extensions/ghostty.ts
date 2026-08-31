@@ -6,15 +6,19 @@
  * while the agent is working, with a brief completion flash when done.
  */
 
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
 const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
+const WORKFLOW_LIFECYCLE_EVENT = "pi-dynamic-workflows:lifecycle";
+
 let currentModel: string | undefined;
 let sessionName: string | undefined;
 let isWorking = false;
+let agentWorking = false;
+const activeWorkflows = new Set<string>();
 let currentTool: string | undefined;
 let spinnerTimer: ReturnType<typeof setInterval> | undefined;
 let completionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,8 +80,29 @@ function stopSpinner(ctx: { ui: { setTitle: (title: string) => void } }) {
 }
 
 export default function (pi: ExtensionAPI) {
+	let uiContext: { ui: { setTitle: (title: string) => void } } | undefined;
+	let sessionId: string | undefined;
+	const syncSpinner = () => {
+		if (!uiContext) return;
+		const shouldWork = agentWorking || activeWorkflows.size > 0;
+		if (shouldWork && !isWorking) startSpinner(uiContext);
+		else if (!shouldWork && isWorking) stopSpinner(uiContext);
+	};
+	const unsubscribe = pi.events.on(WORKFLOW_LIFECYCLE_EVENT, (data) => {
+		const event = data as { status?: unknown; runId?: unknown; sessionId?: unknown };
+		if (typeof event.runId !== "string") return;
+		if (typeof event.sessionId === "string" && event.sessionId !== sessionId) return;
+		if (event.status === "started" || event.status === "resumed") activeWorkflows.add(event.runId);
+		else if (["paused", "completed", "failed", "stopped"].includes(String(event.status))) {
+			activeWorkflows.delete(event.runId);
+		}
+		syncSpinner();
+	});
+
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
+		uiContext = ctx;
+		sessionId = ctx.sessionManager.getSessionId();
 		currentModel = ctx.model?.id;
 		sessionName = pi.getSessionName();
 		ctx.ui.setTitle(buildTitle());
@@ -91,12 +116,16 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("agent_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
-		startSpinner(ctx);
+		uiContext = ctx;
+		agentWorking = true;
+		syncSpinner();
 	});
 
 	pi.on("agent_end", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
-		stopSpinner(ctx);
+		uiContext = ctx;
+		agentWorking = false;
+		syncSpinner();
 	});
 
 	pi.on("tool_execution_start", async (event, _ctx) => {
@@ -108,6 +137,11 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
+		unsubscribe();
+		agentWorking = false;
+		activeWorkflows.clear();
+		uiContext = undefined;
+		sessionId = undefined;
 		if (!ctx.hasUI) return;
 		if (spinnerTimer) clearInterval(spinnerTimer);
 		if (completionTimer) clearTimeout(completionTimer);
